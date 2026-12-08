@@ -10,10 +10,12 @@
  *      impredimex-mantoapp con su nómina y su papel. Las reglas de la base leen
  *      esa credencial.
  *
- *        POST /credencial            {idToken, app: 'manto' | 'procesos' | 'produccion'}
+ *        POST /credencial            {idToken, app: 'manto' | 'procesos' | 'produccion', base?}
  *
  *      'produccion' recibe una credencial de impredimex-produccion, firmada con
- *      su propia cuenta de servicio (SPEC-017 de Producción).
+ *      su propia cuenta de servicio (SPEC-017 de Producción). Con base: 'manto'
+ *      recibe además una de impredimex-mantoapp, con app 'produccion', que las
+ *      reglas de Mantenimiento solo dejan leer el catálogo de máquinas.
  *        POST /credencial-respaldo   cabecera X-Respaldo con el secreto del
  *                                    script de Drive
  *
@@ -96,8 +98,9 @@ class Rechazo extends Error {
 // ─── Ventanilla ──────────────────────────────────────────────────────────
 
 async function credencial(request, env, responder) {
-  const { idToken, app } = await leerJson(request);
+  const { idToken, app, base } = await leerJson(request);
   if (!PROYECTO_DE[app]) throw new Rechazo(400, 'app debe ser manto, procesos o produccion');
+  if (base != null && !(app === 'produccion' && base === 'manto')) throw new Rechazo(400, 'base solo puede ser manto, para produccion');
 
   const sesion = await verificarSesionSuite(idToken);
   const ficha = await leerFicha(sesion.nomina, idToken);
@@ -117,7 +120,10 @@ async function credencial(request, env, responder) {
     const papel = ficha.roles.produccion;
     claims.rol = PAPELES_PRODUCCION.includes(papel) ? papel : 'CONSULTA';
   }
-  const token = await crearCredencial(env, 'n' + sesion.nomina, claims, PROYECTO_DE[app]);
+  // Producción lee el catálogo de máquinas de Mantenimiento con una credencial
+  // de impredimex-mantoapp que dice app 'produccion' (SPEC-003 de Producción).
+  const secreto = base === 'manto' ? 'SA_MANTOAPP' : PROYECTO_DE[app];
+  const token = await crearCredencial(env, 'n' + sesion.nomina, claims, secreto);
   return responder(200, { token, nomina: sesion.nomina, rol: claims.rol || null });
 }
 

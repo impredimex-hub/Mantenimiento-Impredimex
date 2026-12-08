@@ -1713,7 +1713,7 @@ conserva su significado exacto:
 | `nombre` | `Omega`. **Lo que guardan las OT. No se toca.** | Esta app |
 | `desc` | La advertencia que se pinta con ⚠ al elegir equipo | Esta app |
 | `clave` | `OME1`. La llave con la que pregunta Procesos | Procesos |
-| `familia` | `Suajado`. Agrupa en los filtros de Procesos | Procesos |
+| `familia` | `Digital`. Agrupa en los filtros de Procesos y da el área en Producción | Procesos, Producción |
 | `descripcion` | `Suajadora`. Texto legible, distinto de `desc` | Procesos |
 | `usos.cincoS` | Si la audita 5S y condiciones | Procesos |
 | `usos.proceso` | Si la audita validación de proceso | Procesos |
@@ -1926,6 +1926,12 @@ solo lee las rutas que necesita y solo puede **crear** OT de auditoría a nombre
 de quien la levanta, más su entrada en el índice. No puede modificar ni borrar
 órdenes existentes.
 
+Desde la v2.20.1, la app de Producción lee `manto_db/maquinas` con una
+credencial de este proyecto que dice `app: 'produccion'` (la firma el mismo
+worker, con `base: 'manto'`). Es lo único que puede leer: ni OT, ni personal,
+ni escribir nada. El catálogo de máquinas de Mantenimiento es el de Producción
+(SPEC-003 de Producción).
+
 ---
 
 # Anexo A — Modelo de datos en Firebase
@@ -1965,7 +1971,7 @@ manto_db/
 │       ├── nombre: "Omega"         lo que guardan las OT. NO se toca
 │       ├── desc: "..."             advertencia con ⚠ al elegir equipo
 │       ├── clave: "OME1"           la llave con la que pregunta Procesos
-│       ├── familia: "Suajado"      agrupa en los filtros de Procesos
+│       ├── familia: "Digital"      agrupa en los filtros de Procesos y Producción
 │       ├── descripcion: "Suajadora"  nombre largo, distinto de `desc`
 │       ├── usos: {cincoS, proceso} qué auditorías le aplican
 │       ├── naves: ["A1","A2"]
@@ -2956,7 +2962,7 @@ Corte y Depuración (`AREAS_OT`), y a su lado el botón redondo de Excel.
 - **Área de una OT** (`areaDeOT`): la `familia` de su equipo en el catálogo de
   máquinas, comparando por nombre o clave sin acentos ni mayúsculas. Una OT de
   tipo infraestructura cuyo equipo no es una máquina cuenta como
-  Infraestructura. Una OT de otra familia (por ejemplo Suajado) solo aparece
+  Infraestructura. Una OT de otra familia (por ejemplo Infraestructura de acondicionado) solo aparece
   con «Todas».
 - **El área es solo para el Excel.** La lista de la pantalla no cambia:
   «Mis OT» sigue mostrando solo las órdenes propias y la del administrador,

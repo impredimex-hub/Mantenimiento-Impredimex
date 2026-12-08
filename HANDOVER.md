@@ -3,7 +3,7 @@
 Lo que necesita saber quien reciba esta aplicación para operarla, corregirla y
 extenderla sin depender de quien la construyó.
 
-**Versión de la aplicación:** 2.20.0
+**Versión de la aplicación:** 2.20.1
 **Última actualización de este documento:** 9 de octubre de 2026
 **Desarrollo original:** Victor Moreno
 
@@ -211,7 +211,7 @@ Variables and Secrets). Ninguno está en el repositorio:
 | `ONESIGNAL_API_KEY` | Secret | REST API key de OneSignal |
 | `RESPALDO_SECRETO` | Secret | Cadena larga y aleatoria. La misma va en las Propiedades del script de respaldo |
 | `SA_RRHH` | Secret | JSON completo de una cuenta de servicio del proyecto de Firebase de RRHH (mismo camino que `SA_MANTOAPP`, pero en el proyecto de RRHH). Lo usa la copia del rol de turnos (SPEC-063) |
-| `SA_PRODUCCION` | Secret | JSON completo de una cuenta de servicio de `impredimex-produccion` (mismo camino que `SA_MANTOAPP`, en ese proyecto). Con él la misma ventanilla `/credencial` firma la credencial de la app de Producción (`app: 'produccion'`, papeles `ADMIN`, `SUPERVISOR`, `CONSULTA`; sin papel, `CONSULTA`). Ver SPEC-017 en el repositorio `produccion-impredimex` |
+| `SA_PRODUCCION` | Secret | JSON completo de una cuenta de servicio de `impredimex-produccion` (mismo camino que `SA_MANTOAPP`, en ese proyecto). Con él la misma ventanilla `/credencial` firma la credencial de la app de Producción (`app: 'produccion'`, papeles `ADMIN`, `SUPERVISOR`, `CONSULTA`; sin papel, `CONSULTA`). Con `base: 'manto'`, la credencial de Producción para leer el catálogo de máquinas de este proyecto se firma con `SA_MANTOAPP`. Ver SPEC-017 en el repositorio `produccion-impredimex` |
 | `EXIGIR_SESION` | Text | `si`: el push exige sesión. `no`: acepta avisos sin sesión (solo durante una transición) |
 
 **Si se filtra la cuenta de servicio** (por ejemplo, alguien vio el JSON):
@@ -263,7 +263,11 @@ Modelo completo en el Anexo A de [`SPECS.md`](./SPECS.md). Lo esencial:
 - `manto_db/ots` — órdenes de trabajo
 - `manto_db/operativo/<nómina>` — tipos de orden que atiende cada técnico
 - `manto_db/maquinas`, `zonas`, `naves`, `infraestructura`, `tiposServicio` —
-  catálogos. Máquinas y zonas los leen también Ingeniería de Procesos
+  catálogos. Máquinas y zonas los leen también Ingeniería de Procesos.
+  **Máquinas es además el catálogo de la app de Producción**: lo lee con una
+  credencial `app: 'produccion'` que solo puede leer `maquinas` (desde la
+  v2.20.1). Su `familia` decide el área de la máquina en Producción, y su
+  `clave` es la que se usa allá. Una máquina nueva aquí aparece sola allá
 - `manto_db/abiertasPorMaquina`, `notificarA`, `urlApp` — índices que lee
   Ingeniería de Procesos
 

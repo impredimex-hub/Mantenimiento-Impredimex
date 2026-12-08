@@ -39,7 +39,7 @@
         ".write": "((auth != null && auth.token.app === 'manto' && auth.token.emitida > now / 1000 - 604800) && auth.token.rol === 'admin')"
       },
       "maquinas": {
-        ".read": "(auth != null && auth.token.app === 'procesos' && auth.token.emitida > now / 1000 - 604800)",
+        ".read": "(auth != null && auth.token.app === 'procesos' && auth.token.emitida > now / 1000 - 604800) || (auth != null && auth.token.app === 'produccion' && auth.token.emitida > now / 1000 - 604800)",
         ".write": "((auth != null && auth.token.app === 'manto' && auth.token.emitida > now / 1000 - 604800) && auth.token.rol === 'admin')"
       },
       "zonas": {

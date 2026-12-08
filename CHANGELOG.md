@@ -6,6 +6,19 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ---
 
+## [2.20.1] — 2026-12-08
+
+### Cambiado
+
+- **La app de Producción lee el catálogo de máquinas** (SPEC-061): las reglas
+  dejan leer `manto_db/maquinas` a una credencial `app: 'produccion'`, que el
+  worker firma con `base: 'manto'`. Solo eso: ni OT, ni personal, ni escribir.
+  Hay que publicar `database.rules.json` y el worker.
+- La Omega (OME1) pasa a la familia **Digital** en el catálogo inicial. En la
+  base se cambia desde Catálogo → Máquinas.
+
+---
+
 ## [2.20.0] — 2026-11-17
 
 ### Agregado
