@@ -211,6 +211,7 @@ Variables and Secrets). Ninguno está en el repositorio:
 | `ONESIGNAL_API_KEY` | Secret | REST API key de OneSignal |
 | `RESPALDO_SECRETO` | Secret | Cadena larga y aleatoria. La misma va en las Propiedades del script de respaldo |
 | `SA_RRHH` | Secret | JSON completo de una cuenta de servicio del proyecto de Firebase de RRHH (mismo camino que `SA_MANTOAPP`, pero en el proyecto de RRHH). Lo usa la copia del rol de turnos (SPEC-063) |
+| `SA_PRODUCCION` | Secret | JSON completo de una cuenta de servicio de `impredimex-produccion` (mismo camino que `SA_MANTOAPP`, en ese proyecto). Con él la misma ventanilla `/credencial` firma la credencial de la app de Producción (`app: 'produccion'`, papeles `ADMIN`, `SUPERVISOR`, `CONSULTA`; sin papel, `CONSULTA`). Ver SPEC-017 en el repositorio `produccion-impredimex` |
 | `EXIGIR_SESION` | Text | `si`: el push exige sesión. `no`: acepta avisos sin sesión (solo durante una transición) |
 
 **Si se filtra la cuenta de servicio** (por ejemplo, alguien vio el JSON):
@@ -218,6 +219,9 @@ Google Cloud → IAM → Cuentas de servicio → la de `firebase-adminsdk` → C
 borrar la clave filtrada, generar una nueva y pegarla en `SA_MANTOAPP`. Las
 credenciales ya emitidas dejan de renovarse en una hora y la app pide otra
 sola.
+
+**Si se filtra `SA_PRODUCCION`**: lo mismo, en `impredimex-produccion`. Mientras
+falte, Producción no abre su base («No se pudo abrir la base de Producción»).
 
 **Si se filtra `SA_RRHH`**: lo mismo, en el proyecto de RRHH. Mientras falte,
 los roles de turnos se siguen guardando en Mantenimiento y quedan como

@@ -10,7 +10,10 @@
  *      impredimex-mantoapp con su nómina y su papel. Las reglas de la base leen
  *      esa credencial.
  *
- *        POST /credencial            {idToken, app: 'manto' | 'procesos'}
+ *        POST /credencial            {idToken, app: 'manto' | 'procesos' | 'produccion'}
+ *
+ *      'produccion' recibe una credencial de impredimex-produccion, firmada con
+ *      su propia cuenta de servicio (SPEC-017 de Producción).
  *        POST /credencial-respaldo   cabecera X-Respaldo con el secreto del
  *                                    script de Drive
  *
@@ -33,6 +36,7 @@
  *   ONESIGNAL_API_KEY  REST API key de OneSignal
  *   RESPALDO_SECRETO   cadena larga y aleatoria; la misma va en el script de Drive
  *   SA_RRHH            JSON completo de la cuenta de servicio del proyecto de RRHH
+ *   SA_PRODUCCION      JSON completo de la cuenta de servicio de impredimex-produccion
  *
  * Variable — tipo «Text»:
  *   EXIGIR_SESION      "si" exige sesión de la suite para mandar push. "no" acepta
@@ -46,6 +50,9 @@ const DOMINIO = '@impredimex.local';
 const ORIGENES = ['https://impredimex-hub.github.io'];
 const URL_APP = 'https://impredimex-hub.github.io/Mantenimiento-Impredimex/';
 const PAPELES_MANTO = ['solicitante', 'tecnico', 'supervisor', 'admin'];
+const PAPELES_PRODUCCION = ['ADMIN', 'SUPERVISOR', 'CONSULTA'];
+// Cuenta de servicio con que se firma la credencial de cada app
+const PROYECTO_DE = { manto: 'SA_MANTOAPP', procesos: 'SA_MANTOAPP', produccion: 'SA_PRODUCCION' };
 
 const JWKS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
 const AUD_CUSTOM = 'https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit';
@@ -90,7 +97,7 @@ class Rechazo extends Error {
 
 async function credencial(request, env, responder) {
   const { idToken, app } = await leerJson(request);
-  if (app !== 'manto' && app !== 'procesos') throw new Rechazo(400, 'app debe ser manto o procesos');
+  if (!PROYECTO_DE[app]) throw new Rechazo(400, 'app debe ser manto, procesos o produccion');
 
   const sesion = await verificarSesionSuite(idToken);
   const ficha = await leerFicha(sesion.nomina, idToken);
@@ -106,7 +113,11 @@ async function credencial(request, env, responder) {
     const papel = ficha.roles.manto;
     claims.rol = PAPELES_MANTO.includes(papel) ? papel : 'solicitante';
   }
-  const token = await crearCredencial(env, 'n' + sesion.nomina, claims);
+  if (app === 'produccion') {
+    const papel = ficha.roles.produccion;
+    claims.rol = PAPELES_PRODUCCION.includes(papel) ? papel : 'CONSULTA';
+  }
+  const token = await crearCredencial(env, 'n' + sesion.nomina, claims, PROYECTO_DE[app]);
   return responder(200, { token, nomina: sesion.nomina, rol: claims.rol || null });
 }
 
@@ -428,23 +439,24 @@ async function leerFicha(nomina, idToken) {
   return { estatus: f.estatus && f.estatus.stringValue, apps, roles };
 }
 
-// ─── Credencial para impredimex-mantoapp ─────────────────────────────────
+// ─── Credenciales para impredimex-mantoapp e impredimex-produccion ────────
 
-let _firmante = null;
+const _firmantes = {};
 
-async function firmante(env) {
-  if (_firmante) return _firmante;
-  if (!env.SA_MANTOAPP) throw new Error('Falta el secreto SA_MANTOAPP');
-  const sa = JSON.parse(env.SA_MANTOAPP);
+/** Llave de firma de un proyecto; `secreto` es el nombre de su cuenta de servicio. */
+async function firmante(env, secreto = 'SA_MANTOAPP') {
+  if (_firmantes[secreto]) return _firmantes[secreto];
+  if (!env[secreto]) throw new Error('Falta el secreto ' + secreto);
+  const sa = JSON.parse(env[secreto]);
   const der = bytes64(sa.private_key.replace(/-----[^-]+-----/g, '').replace(/\s+/g, ''), false);
   const llave = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
-  _firmante = { correo: sa.client_email, llave };
-  return _firmante;
+  _firmantes[secreto] = { correo: sa.client_email, llave };
+  return _firmantes[secreto];
 }
 
 /** Custom token de Firebase firmado con la cuenta de servicio. Vale una hora. */
-async function crearCredencial(env, uid, claims) {
-  const { correo, llave } = await firmante(env);
+async function crearCredencial(env, uid, claims, secreto = 'SA_MANTOAPP') {
+  const { correo, llave } = await firmante(env, secreto);
   const ahora = Math.floor(Date.now() / 1000);
   const cab = base64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
   const cuerpo = base64url(JSON.stringify({
