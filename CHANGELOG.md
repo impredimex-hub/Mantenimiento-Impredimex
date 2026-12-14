@@ -6,6 +6,64 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ---
 
+## [2.21.0] — 2026-12-14
+
+### Corregido
+
+- **Un aparato con datos viejos ya no los sube encima de la nube** (SPEC-073).
+  Es la falla del 14 de diciembre: órdenes cerradas que regresaron a
+  abiertas o en espera, y los roles de turno de las semanas 50 y 51 que
+  desaparecieron. La causa:
+  - Una escucha que la base cortaba al vencer la credencial (7 días) no se
+    notaba. El aparato se quedaba congelado, pero seguía guardando.
+  - Al recargar, se podía guardar antes de recibir la nube. Se subía la copia
+    del aparato.
+  - Los roles se escribían como una sola lista. Una lista vieja borraba los
+    nuevos.
+
+  En la prueba con la versión anterior aparecieron otros dos efectos de la
+  misma falla: el contador de folios regresaba a un número menor (de ahí
+  pueden venir los folios repetidos de noviembre, SPEC-068) y volvía una OT
+  ya archivada.
+- **Nada sube antes de recibir la nube.** Mientras tanto el punto dice
+  «Cargando…». Las tareas automáticas tampoco corren antes: reactivación del
+  lunes, limpieza de roles, avisos de espera, contador de folio, envío a RRHH
+  e índice de OT abiertas.
+- **Si la base corta una escucha**, la app deja de escribir, renueva la
+  credencial y vuelve a escuchar. Mientras tanto dice «Reconectando…». La
+  credencial se revisa cada 30 minutos con la app abierta, y al arrancar con
+  una credencial vencida no se escucha hasta renovarla.
+- **Lo que se borró o archivó en la nube no regresa** desde la copia de un
+  aparato. Lo creado en el aparato sin red sí se sube.
+
+### Agregado
+
+- **Recuperar desde un respaldo** (SPEC-074): Administrador → Respaldo de
+  datos. Se elige el JSON de un respaldo de Drive y la app propone lo que se
+  puede regresar:
+  - Las OT cuya versión de ahora es más vieja que la del respaldo.
+  - Los roles de turno que faltan.
+
+  Restaura lo marcado sin tocar lo que tenga movimientos más nuevos.
+- **Pruebas en navegador** en `pruebas/`: arnés con Firebase simulado y las
+  reglas reales. `sincronizacion.test.js` (52 casos) incluye la reproducción
+  de la falla con la versión anterior. `flujo.test.js` (22) recorre los
+  cuatro papeles.
+
+### Cambiado
+
+- **Roles de turno, uno por uno** (`manto_db/turnos/<id>`). La lista vieja se
+  migra sola la primera vez que entra un administrador o supervisor.
+- **Reglas — hay que publicarlas:**
+  - `turnos` solo se escribe rol por rol.
+  - Una OT cerrada ya no puede cambiar de estatus (se puede borrar o
+    archivar).
+
+  Así, un aparato con la versión anterior que intente cualquiera de las dos
+  cosas no guarda nada hasta recargar.
+
+---
+
 ## [2.20.1] — 2026-12-08
 
 ### Cambiado

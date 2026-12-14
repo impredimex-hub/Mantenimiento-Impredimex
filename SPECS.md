@@ -746,6 +746,8 @@ OTs y notificaciones pasan de guardarse como arreglo (claves `0`, `1`, `2`…) a
 
 La migración es **automática y única**: al detectar claves numéricas, la app reescribe la colección indexada por id.
 
+Desde la SPEC-073 los roles de turno (`turnos`) también viajan elemento por elemento, y nada sube antes de recibir la versión de la nube.
+
 ### Unicidad de identificadores
 Los ids de notificación se generaban con `Date.now()` y en varios puntos se crean dos seguidas, que podían colisionar en el mismo milisegundo. Antes esto era inocuo; al escribir por clave habría causado sobrescritura. `_asegurarIds()` garantiza unicidad antes de cada escritura.
 
@@ -807,7 +809,7 @@ En el módulo de Técnicos se retiró la gráfica *OT activas por persona* y se 
 El criterio de ordenamiento es seleccionable. En cantidades, más es mejor; en tiempos, menos es mejor. Los tres primeros se marcan con medalla.
 
 ### Histórico de roles de turnos
-`DB.turnos` conserva **solo el último mes**. Al abrir el módulo de Turnos se eliminan los roles cuyo periodo terminó hace más de 30 días. Esto acota el crecimiento de la colección y es coherente con SPEC-018.
+`DB.turnos` conserva **solo el último mes**. Al abrir el módulo de Turnos se eliminan los roles cuyo periodo terminó hace más de 30 días. Esto acota el crecimiento de la colección y es coherente con SPEC-018. Desde la SPEC-073 la limpieza borra rol por rol y no corre hasta recibir los roles de la nube.
 
 ### Nota técnica
 `diffSecs2()` estaba definida dentro de `exportarExcelOTs()` y se elevó a **ámbito global**, ya que el ranking la necesita para calcular los tiempos.
@@ -3112,3 +3114,134 @@ SheetJS no escribe la configuración de página, así que `_xlsxConPaginaCarta`
 la agrega al XML de la hoja ya armado (con `XLSX.CFB`) antes de descargar. Si
 eso falla, se descarga el archivo igual, sin la configuración de impresión.
 
+
+---
+
+## SPEC-073 — Nunca subir a la nube datos viejos
+
+**Estado:** implementado (v2.21.0)
+
+### Por qué
+
+El 14 de diciembre de 2026 pasó esto:
+
+- Órdenes cerradas volvieron a aparecer abiertas o en espera: 289, 524, 526,
+  528, 688, 844, 1081, 1127, 593 y 287.
+- Los roles de turno de las semanas 50 y 51 desaparecieron de Mantenimiento,
+  aunque RRHH seguía teniendo la 51.
+
+En los dos casos, un aparato con una copia vieja de la base la subió encima
+de la información buena. Eso lo permitían cuatro huecos:
+
+1. **Una escucha cortada no se notaba.** La credencial dura 7 días
+   (SPEC-061). Al vencer, la base deja de mandar cambios a ese aparato y
+   cancela sus escuchas sin avisar. Después la credencial se renueva y el
+   aparato vuelve a poder escribir, pero nunca vuelve a escuchar. Queda
+   congelado en el día en que venció y el punto sigue diciendo «En línea».
+2. **Se guardaba antes de recibir.** Al recargar, la app arranca con la copia
+   del aparato (`mantoDB` en `localStorage`) y con `_snap` vacío. Si algo
+   guardaba antes de que llegara la nube, `flushDB` subía todo lo de la copia,
+   porque nada coincidía con `_snap`.
+3. **Los roles de turno se escribían como una sola lista.** Al abrir Turnos,
+   la limpieza de roles viejos (SPEC-019) guardaba la lista completa del
+   aparato. Una lista vieja borraba los roles que otros habían creado.
+4. **Lo que se borró en la nube regresaba.** Una OT que estaba en la copia
+   del aparato pero ya no en la nube (borrada o archivada) se volvía a subir.
+
+### Reglas
+
+- **Nada sube antes de recibir la nube.**
+  - Cada catálogo y cada colección se marca como recibido cuando llega su
+    primera lectura completa en la conexión actual.
+  - `flushDB` no escribe lo que no se ha recibido. Lo deja pendiente.
+  - Tampoco corren antes las tareas que modifican datos solas: reactivar las
+    OT del lunes (SPEC-035), limpiar roles viejos (SPEC-019), completar
+    campos del catálogo, avisos de espera (SPEC-062), archivar comidas,
+    migraciones, el contador de folio (SPEC-068), el envío de roles a RRHH
+    (SPEC-063) y el índice de OT abiertas (SPEC-059).
+  - Mientras falte algo por recibir, el punto dice «Cargando…» y no «En
+    línea».
+- **Si la base corta una escucha, la app deja de escribir y se reconecta.**
+  - Todas las escuchas tienen aviso de corte. Al cortarse una, todo vuelve a
+    «no recibido», se renueva la credencial y se levantan de nuevo las
+    escuchas.
+  - Si no se puede, se reintenta cada vez más espaciado, hasta 5 minutos.
+    Mientras tanto el punto dice «Reconectando…».
+  - Si el servicio niega el acceso (baja o sin permiso), se cierra la sesión.
+- **La credencial no llega a vencer con la app abierta.** Además de al abrir
+  y al volver a la app (SPEC-061), se revisa cada 30 minutos; se renueva si
+  tiene más de 12 horas. Al arrancar con una credencial que ya no abre la
+  base, no se levantan escuchas hasta renovarla.
+- **Lo que está en el aparato y no en la nube.** Al recibir una colección, se
+  revisa cada registro que solo está en el aparato:
+  - Si el aparato ya lo había visto en la nube, alguien lo borró o lo
+    archivó: se quita del aparato y no se sube.
+  - Si nunca estuvo en la nube, se creó en este aparato y se sube.
+  - Para distinguirlos se guarda en `mantoSync` la lista de lo visto en la
+    nube. Sin esa lista (la primera vez con esta versión), manda la nube.
+- **Roles de turno, uno por uno.** `turnos` pasa de catálogo a colección por
+  elemento (`manto_db/turnos/<id>`), como las OT (SPEC-018).
+  - Guardar, borrar o limpiar un rol escribe solo ese rol.
+  - La lista vieja (claves 0, 1, 2…) se migra sola, registro por registro, la
+    primera vez que la abre un administrador o supervisor.
+- **Reglas de la base**, para que tampoco puedan dañar los aparatos que
+  todavía no tengan esta versión:
+  - `manto_db/turnos` ya no se puede escribir completo, solo rol por rol
+    (`turnos/$id`).
+  - Una OT cerrada se queda cerrada. Se puede borrar o archivar, pero ninguna
+    escritura le cambia el estatus.
+  - Como `flushDB` manda todo en una sola operación, un aparato con la
+    versión anterior que intente cualquiera de las dos cosas no guarda nada
+    hasta recargar la app.
+
+### Lo que no cambia
+
+- Las OT se siguen escribiendo completas (SPEC-018), pero ya solo después de
+  recibir su versión actual.
+- Si dos personas cambian la misma OT en el mismo instante, sigue ganando la
+  última.
+
+---
+
+## SPEC-074 — Recuperar desde un respaldo
+
+**Estado:** implementado (v2.21.0)
+
+### Por qué
+
+Para deshacer lo que dejó la falla de la SPEC-073 sin restaurar la base
+entera. Restaurarla con «Importar JSON» en la consola borraría todo lo que se
+capturó bien después del respaldo.
+
+### Flujo
+
+1. **Abrir la herramienta.** Administrador → Respaldo de datos → «Recuperar
+   desde un respaldo». Se elige el JSON de un respaldo: el de Drive (SPEC-060)
+   o uno descargado desde la app.
+2. **La app compara el respaldo con lo que hay ahora**, sin escribir nada:
+   - **OT que regresaron a una versión anterior.** Se comparan las dos
+     versiones de cada OT por su último movimiento: la fecha más reciente que
+     trae, sin contar los comentarios de «Sistema» ni los avisos de espera.
+     Si la versión de ahora es más vieja que la del respaldo, la OT regresó.
+     Se muestran su folio, el estatus de ahora y el del respaldo.
+   - **Roles de turno que faltan.** Están en el respaldo pero no ahora, y no
+     les toca la limpieza de 30 días.
+3. **Restaurar.** Todo viene marcado y se puede desmarcar. «Restaurar» pide
+   confirmación y escribe en un solo paso la versión del respaldo de lo
+   marcado.
+
+### Reglas
+
+- Solo administrador, y solo con la base ya recibida (SPEC-073).
+- **Nunca se pisa trabajo más nuevo.** Una OT con movimientos posteriores a
+  su versión del respaldo no aparece en la lista. Por eso sirve cualquier
+  respaldo, aunque sea de varios días antes: solo regresan las que quedaron
+  más viejas que él.
+- Lo que se hizo después del respaldo sobre una OT que regresó se pierde.
+  Para la falla del 14 de diciembre se usa el respaldo de esa madrugada, o el
+  más reciente que todavía tenga bien las órdenes.
+- Un rol que no está en ningún respaldo (creado después del último) no se
+  puede recuperar aquí. Se vuelve a capturar; RRHH tiene su copia
+  (SPEC-063).
+- Lee respaldos con OT y roles guardados como lista o como objeto
+  indexado.

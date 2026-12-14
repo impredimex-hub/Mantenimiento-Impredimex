@@ -1685,6 +1685,21 @@ input[type=range].green{accent-color:var(--green)}
         <button class="btn btn-outline btn-block" id="adm-resp-preparar" onclick="prepararRespaldo()">Preparar respaldo</button>
         <div id="adm-resp-listo"></div>
       </div>
+
+      <!-- SPEC-074: recuperar desde un respaldo -->
+      <div class="section-head" style="margin-top:8px">Recuperar desde un respaldo</div>
+      <div style="padding:12px 16px;font-size:13px;color:var(--text2);line-height:1.5">
+        Elige el JSON de un respaldo (el de Drive o uno descargado aquí). La app lo
+        compara con lo que hay ahora y te muestra las órdenes que quedaron en una
+        versión más vieja que la del respaldo y los roles de turno que faltan. Solo
+        regresa lo que marques; lo que tenga movimientos más nuevos no se toca.
+      </div>
+      <div style="padding:0 16px 8px;display:flex;flex-direction:column;gap:10px">
+        <label class="btn btn-outline btn-block" style="text-align:center;cursor:pointer">Elegir respaldo (JSON)
+          <input type="file" id="adm-rec-archivo" accept=".json,application/json" style="display:none"
+                 onchange="compararConRespaldo(this.files[0]);this.value=''"></label>
+        <div id="adm-rec-res"></div>
+      </div>
       <div class="spacer"></div>
     </div>
   </div>
@@ -2141,12 +2156,26 @@ var _snap = {};              // ruta -> JSON de lo último sincronizado
 var _renderTimer = null;
 var _migrar = {};
 
+// SPEC-073: qué ya llegó de la nube en la conexión actual de las escuchas.
+// Nada se sube antes: un aparato con una copia vieja no puede pisar la nube.
+var _recibido = {};
+// SPEC-073: lo que este aparato ya había visto en la nube la última vez
+// (`mantoSync`). Sirve para distinguir un registro que alguien borró o
+// archivó —no se vuelve a subir— de uno que se creó aquí sin conexión. Sin
+// la lista (la primera vez con esta versión) manda la nube.
+var _vistosAntes = (function(){
+  try { var v = JSON.parse(localStorage.getItem('mantoSync') || 'null'); return Array.isArray(v) ? v : null; }
+  catch(e){ return null; }
+})();
+
 // `personal` ya no está aquí: la lista de personas viene de la suite y esta
 // app no la escribe. En su lugar se sincroniza `operativo`, que guarda lo que
 // sí decide Mantenimiento de cada quien: turno y tipos de orden (SPEC-043).
 // Los catálogos se escriben y se leen completos, así que aquí solo va lo que
 // cambia rara vez y no crece: personal, máquinas, naves, turnos.
-var CATALOGOS_FB  = ['operativo','tiposServicio','naves','maquinas','zonas','infraestructura','turnos','preventivos'];
+// SPEC-073: `turnos` salió de aquí. Escrito como lista completa, un aparato
+// con la lista vieja borraba los roles que habían creado los demás.
+var CATALOGOS_FB  = ['operativo','tiposServicio','naves','maquinas','zonas','infraestructura','preventivos'];
 
 // Estas viajan elemento por elemento: al cambiar una, solo se transmite ese
 // registro, no la colección entera.
@@ -2160,7 +2189,7 @@ var CATALOGOS_FB  = ['operativo','tiposServicio','naves','maquinas','zonas','inf
 // cada dispositivo que se conectaba descargaba todos los avisos vivos, uno por
 // uno, decenas de veces al día. El aviso lo da el push de OneSignal, y el
 // estado se ve en la lista de OT.
-var COLECCIONES_FB = ['ots','comidas'];
+var COLECCIONES_FB = ['ots','comidas','turnos'];   // SPEC-073: los roles, uno por uno
 
 // Días que los registros de comedor permanecen en la colección viva. Solo se
 // consultan los del turno en curso —si alguien está en su comida ahora y si ya
@@ -2174,8 +2203,25 @@ var DIAS_NOTIFS_VIVAS = 15;
 
 function _js(v){ try{ return JSON.stringify(v===undefined?null:v); }catch(e){ return ''; } }
 
-function saveDB(){
+// SPEC-073: ¿ya llegó de la nube todo lo que la app escucha?
+function _todoRecibido(){
+  return !!_recibido.folioSig
+    && CATALOGOS_FB.every(function(k){ return _recibido[k]; })
+    && COLECCIONES_FB.every(function(c){ return _recibido[c]; });
+}
+
+// La copia del aparato, para abrir sin red. Con ella va la lista de lo visto
+// en la nube (SPEC-073), solo cuando está completa.
+function _guardarLocal(){
   try { localStorage.setItem('mantoDB', JSON.stringify(DB)); } catch(e){}
+  if(!_todoRecibido()) return;
+  try {
+    localStorage.setItem('mantoSync', JSON.stringify(Object.keys(_snap).filter(function(k){ return k.indexOf('/') > 0; })));
+  } catch(e){}
+}
+
+function saveDB(){
+  _guardarLocal();
   if(!(db && _fbConnected)) return;
   clearTimeout(_fbSaveTimer);
   _fbSaveTimer = setTimeout(flushDB, 300);
@@ -2256,7 +2302,9 @@ function flushDB(){
     else mapa[clave] = valor;
   }
 
-  if(_snap['folioSig'] !== _js(DB.folioSig)){
+  // SPEC-073: solo se escribe lo que ya llegó de la nube en esta conexión.
+  // Lo demás se queda pendiente en el aparato.
+  if(_recibido.folioSig && _snap['folioSig'] !== _js(DB.folioSig)){
     upd['folioSig'] = DB.folioSig;
     marcar(_snap, 'folioSig', _js(DB.folioSig));
   }
@@ -2264,6 +2312,7 @@ function flushDB(){
   // Catálogos: se escriben completos, pero cambian rara vez
   var catalogoTocado = false;
   CATALOGOS_FB.forEach(function(k){
+    if(!_recibido[k]) return;
     var v = DB[k] || [], sj = _js(v);
     if(_snap[k] !== sj){
       // Sin permiso se queda solo en este aparato; el siguiente cambio que
@@ -2282,6 +2331,8 @@ function flushDB(){
 
   // OTs y notificaciones: elemento por elemento
   COLECCIONES_FB.forEach(function(col){
+    // Ni antes de recibir, ni con los roles todavía en el formato de lista.
+    if(!_recibido[col] || (col === 'turnos' && _migrar.turnos)) return;
     _asegurarIds(col);
     var vivos = {};
     (DB[col]||[]).forEach(function(it){
@@ -2297,7 +2348,7 @@ function flushDB(){
   });
 
   // SPEC-059: índice de OT abiertas por máquina, para las otras apps.
-  _indexarAbiertas(upd, marcar);
+  if(_recibido.ots && _recibido.indice) _indexarAbiertas(upd, marcar);
 
   if(!Object.keys(upd).length) return;
   db.ref('manto_db').update(upd).catch(function(e){
@@ -2382,7 +2433,7 @@ function _normOT(ot){
 function _renderDebounced(){
   clearTimeout(_renderTimer);
   _renderTimer = setTimeout(function(){
-    try { localStorage.setItem('mantoDB', JSON.stringify(DB)); } catch(e){}
+    _guardarLocal();
     if(currentUser) reRenderCurrentScreen();
   }, 120);
 }
@@ -2433,7 +2484,7 @@ function _quitarHijo(col, key){
  * ocho veces el mismo trabajo.
  */
 function archivarComidasViejas(){
-  if(!(db && _fbConnected)) return;
+  if(!(db && _fbConnected) || !_recibido.comidas) return;   // SPEC-073
   if(!currentUser || currentUser.role !== 'admin') return;
 
   var corte = Date.now() - DIAS_COMIDAS_VIVAS * 24 * 60 * 60 * 1000;
@@ -2466,8 +2517,10 @@ function archivarComidasViejas(){
    escuchar esa colección; se puede borrar desde la consola de Firebase. */
 
 function _migrarColeccion(col, legado){
-  // Solo un administrador: las reglas no dejan a nadie más borrar OT.
-  if(!currentUser || currentUser.role !== 'admin' || !legado) return;
+  // Solo un administrador: las reglas no dejan a nadie más borrar OT. Los
+  // roles de turno (SPEC-073) los escribe también la supervisión.
+  if(!currentUser || !legado) return false;
+  if(col === 'turnos' ? !_puedeEscribir('turnos', null) : currentUser.role !== 'admin') return false;
   // Se mueve registro por registro, nunca reescribiendo la colección entera:
   // un `set` sobre toda la colección borraría lo que otro aparato escribió
   // un instante antes y que aquí todavía no había llegado.
@@ -2478,10 +2531,131 @@ function _migrarColeccion(col, legado){
     upd[col + '/' + legado[id]] = null;   // la posición vieja
     upd[col + '/' + id] = it;             // el mismo registro, bajo su id
   });
-  if(!Object.keys(upd).length) return;
+  if(!Object.keys(upd).length) return true;
   db.ref('manto_db').update(upd).catch(function(e){
     console.warn('Error migrando ' + col + ':', e);
   });
+  return true;
+}
+
+/* ═══════ SPEC-073: NUNCA SUBIR A LA NUBE DATOS VIEJOS ═══════ */
+
+// Una colección llegó completa (el `value` llega después de sus child_added).
+// Lo que solo está en este aparato se revisa: si ya se había visto en la nube,
+// alguien lo borró o lo archivó y no se vuelve a subir; si nunca estuvo, se
+// creó aquí y se sube.
+function _recibirColeccion(col, val){
+  var enNube = {};
+  if(val && typeof val === 'object'){
+    Object.keys(val).forEach(function(k){ var v = val[k]; if(v) enNube[String(v.id || k)] = true; });
+  }
+  var vistos = {};
+  (_vistosAntes || []).forEach(function(k){ vistos[k] = true; });
+  Object.keys(_snap).forEach(function(k){ if(k.indexOf(col + '/') === 0) vistos[k] = true; });
+  DB[col] = (DB[col] || []).filter(function(it){
+    if(!it || !it.id || enNube[it.id]) return true;
+    if(_vistosAntes === null || vistos[col + '/' + it.id]){ delete _snap[col + '/' + it.id]; return false; }
+    return true;
+  });
+  _marcarRecibido(col);
+}
+
+function _marcarRecibido(k){
+  if(_recibido[k]) return;
+  _recibido[k] = true;
+  if(!_todoRecibido()) return;
+  _reconexion.intentos = 0;
+  _pintarConexion();
+  _alTerminarDeRecibir();
+}
+
+// Lo que esperaba a tener los datos de la nube: migraciones, tareas que
+// modifican datos solas y lo que este aparato tenga pendiente de subir.
+var _sembrar = false;
+function _alTerminarDeRecibir(){
+  // Sin sesión de la app todavía no se sabe con qué papel: lo retoma
+  // `_sesionLista` en cuanto la sesión queda puesta.
+  if(!currentUser) return;
+  if(_sembrar && !(DB.tiposServicio || []).length){
+    _sembrar = false;
+    setSyncState('syncing', 'Inicializando…');
+    initPersonal(); initCatalogos();
+  }
+  COLECCIONES_FB.forEach(function(col){
+    if(!_migrar[col]) return;
+    var hecha = _migrarColeccion(col, _migrar[col]);
+    // Los roles en formato de lista no se tocan desde un aparato que no puede migrarlos.
+    if(hecha || col !== 'turnos') _migrar[col] = null;
+  });
+  try { archivarComidasViejas(); } catch(e){ console.warn(e); }
+  try { revisarFinDeSemana(); } catch(e){ console.warn(e); }
+  try { revisarAvisosEspera(); } catch(e){ console.warn(e); }
+  try { enviarPendientesRRHH(); } catch(e){ console.warn(e); }
+  try { repararContadorFolio(); } catch(e){ console.warn(e); }
+  try { completarCamposCatalogo(); } catch(e){ console.warn(e); }
+  saveDB();
+  _renderDebounced();
+}
+
+// La sesión de la app quedó puesta (al entrar o al restaurarla). Si los datos
+// ya habían llegado, se corre lo que esperaba a tener las dos cosas.
+function _sesionLista(){
+  if(_todoRecibido()) _alTerminarDeRecibir();
+}
+
+var _reconexion = {activa: false, intentos: 0, timer: null};
+
+function _pintarConexion(){
+  if(_reconexion.activa) return setSyncState('syncing', 'Reconectando…');
+  if(!_fbConnected) return setSyncState('offline', 'Sin conexión');
+  if(!_todoRecibido()) return setSyncState('syncing', 'Cargando…');
+  setSyncState('connected', 'En línea');
+}
+
+// La base cortó una escucha (credencial vencida o sin permiso). Antes esto
+// pasaba en silencio y el aparato se quedaba congelado pero seguía guardando.
+function _escuchaCaida(ruta, err){
+  console.warn('Se cortó la escucha de ' + ruta + ':', err && (err.code || err.message));
+  _recibido = {};                       // nada sube hasta volver a recibir
+  clearTimeout(_fbSaveTimer);
+  if(_reconexion.activa) return;
+  _reconexion.activa = true;
+  _pintarConexion();
+  var n = _reconexion.intentos;
+  var espera = n ? Math.min(5 * 60000, 5000 * Math.pow(2, n - 1)) : 0;
+  _reconexion.timer = setTimeout(_reconectar, espera);
+}
+
+function _reconectar(){
+  _reconexion.intentos++;
+  var rol = currentUser && currentUser.role;
+  if(!rol){
+    // Todavía no hay sesión de la app: el inicio de sesión renueva la
+    // credencial y levanta las escuchas (`_asegurarEscuchas`).
+    _reconexion.activa = false;
+    detenerEscuchas();
+    _pintarConexion();
+    return;
+  }
+  asegurarCredencial(rol, true).then(function(){
+    _reconexion.activa = false;
+    detenerEscuchas();
+    _asegurarEscuchas();
+  }).catch(function(e){
+    _reconexion.activa = false;
+    if(e && e.esDeAcceso){ appAlert(e.message); logout(); return; }
+    _escuchaCaida('credencial', e);     // se reintenta, cada vez más espaciado
+  });
+}
+
+// Levanta las escuchas si no están puestas y hay credencial de persona.
+var _iniciarEscuchas = null;
+function _asegurarEscuchas(){
+  if(_escuchando || !_iniciarEscuchas || !db) return;
+  var u = firebase.auth().currentUser;
+  if(!u || u.isAnonymous) return;
+  _escuchando = true;
+  _iniciarEscuchas();
 }
 
 // ── reloadDB: en Firebase el listener ya mantiene DB actualizado,
@@ -2535,7 +2709,12 @@ function detenerEscuchas(){
   _escuchas = [];
   _escuchando = false;
   _fbConnected = false;
+  _recibido = {};                       // SPEC-073
 }
+
+// SPEC-073: la credencial vale 7 días; con menos de este margen ya no se
+// levantan escuchas con ella: primero se renueva.
+var VIGENCIA_CREDENCIAL_MS = 7 * 24 * 60 * 60 * 1000;
 
 function _credencialVigente(nomina, rol){
   var u = firebase.auth().currentUser;
@@ -2553,13 +2732,14 @@ function _credencialVigente(nomina, rol){
  * Si el servicio no responde pero hay una credencial de la misma persona, se
  * sigue con ella: es mejor trabajar que quedarse fuera por una falla de red.
  */
-function asegurarCredencial(rolEsperado){
+function asegurarCredencial(rolEsperado, forzar){
   if(_credencialEnCurso) return _credencialEnCurso;
   var su = suiteAuth && suiteAuth.currentUser;
   if(!su) return Promise.reject(new Error('Sin sesión de la suite'));
   var nomina = (su.email || '').split('@')[0];
 
-  _credencialEnCurso = _credencialVigente(nomina, rolEsperado).then(function(sirve){
+  // SPEC-073: tras un corte de la base se pide una nueva aunque parezca vigente.
+  _credencialEnCurso = (forzar ? Promise.resolve(false) : _credencialVigente(nomina, rolEsperado)).then(function(sirve){
     if(sirve) return;
     return su.getIdToken().then(function(idToken){
       return fetch(SERVICIO_MANTO + 'credencial', {
@@ -2585,9 +2765,22 @@ function asegurarCredencial(rolEsperado){
       }
       throw err;
     });
+  }).then(function(){
+    // SPEC-073: con la credencial puesta, las escuchas (si no estaban).
+    _asegurarEscuchas();
   }).finally(function(){ _credencialEnCurso = null; });
   return _credencialEnCurso;
 }
+
+// SPEC-073: con la app abierta y a la vista se revisa cada 30 minutos, para
+// que la credencial no llegue a vencer y la base no corte las escuchas.
+setInterval(function(){
+  if(!currentUser || document.visibilityState !== 'visible') return;
+  asegurarCredencial(currentUser.role).catch(function(e){
+    console.warn('Credencial:', e);
+    if(e && e.esDeAcceso){ appAlert(e.message); logout(); }
+  });
+}, 30 * 60 * 1000);
 
 // Al volver a la app después de horas en segundo plano, se revisa la credencial.
 document.addEventListener('visibilitychange', function(){
@@ -2618,12 +2811,17 @@ function initFirebase(){
     // SPEC-001 / SPEC-061: la base se lee solo con la credencial de la
     // persona ya puesta. Antes de eso las reglas rechazan la lectura.
     function startDatabaseListeners(){
+      // SPEC-073: cada vez que se levantan las escuchas, nada está recibido
+      // todavía. Toda escucha avisa si la base la corta.
+      _recibido = {};
+      var corte = function(ruta){ return function(err){ _escuchaCaida(ruta, err); }; };
+
       // Monitor conexión
       _escuchas.push(db.ref('.info/connected'));
       db.ref('.info/connected').on('value', function(snap){
         _fbConnected = !!snap.val();
         if(_fbConnected){
-          setSyncState('connected', 'En línea');
+          _pintarConexion();   // «Cargando…» hasta recibir todo (SPEC-073)
           // SPEC-059 (corrección): el padrón de la suite suele llegar **antes**
           // de que esta conexión quede confirmada, y `publicarNotificarA` se
           // salía sin escribir nada. Como `armarPersonal` solo vuelve a correr
@@ -2633,7 +2831,7 @@ function initFirebase(){
           // reconexión no reescribe nada si la lista sigue igual.
           publicarNotificarA();
         } else {
-          setSyncState('offline', 'Sin conexión');
+          _pintarConexion();
         }
       });
 
@@ -2646,18 +2844,20 @@ function initFirebase(){
           var v = s.val();
           DB[k] = v ? (Array.isArray(v) ? v : Object.values(v)) : [];
           _snap[k] = _js(DB[k]);
+          _marcarRecibido(k);
           // El turno y los tipos de orden viven aquí, así que al cambiar hay
           // que rehacer DB.personal, que los combina con lo que da la suite.
           if(k === 'operativo') armarPersonal();
           if(k === 'maquinas') completarCamposCatalogo();
           _renderDebounced();
-        }, function(err){ console.warn('Listener ' + k + ':', err.message); });
+        }, corte(k));
       });
 
       _escuchas.push(db.ref('manto_db/folioSig'));
       db.ref('manto_db/folioSig').on('value', function(s){
         if(s.exists()){ DB.folioSig = s.val(); _snap['folioSig'] = _js(DB.folioSig); }
-      });
+        _marcarRecibido('folioSig');
+      }, corte('folioSig'));
 
       // SPEC-059: se lee **una vez** lo que ya está publicado en el índice de
       // OT abiertas. Sin esto, `_snapIdx` arrancaría vacío y pasarían dos
@@ -2675,6 +2875,7 @@ function initFirebase(){
             _snapIdx['abiertasPorMaquina/' + clave + '/' + idOT] = _js(ots[idOT]);
           });
         });
+        _recibido.indice = true;   // SPEC-073: sin esto el índice no se escribe
       }, function(err){ console.warn('Índice de OT abiertas:', err.message); });
 
       // OTs y notificaciones: eventos por elemento. Solo viaja el registro
@@ -2682,49 +2883,43 @@ function initFirebase(){
       COLECCIONES_FB.forEach(function(col){
         var ref = db.ref('manto_db/' + col);
         _escuchas.push(ref);
-        ref.on('child_added',   function(s){ _aplicarHijo(col, s.key, s.val()); });
-        ref.on('child_changed', function(s){ _aplicarHijo(col, s.key, s.val()); });
-        ref.on('child_removed', function(s){ _quitarHijo(col, s.key); });
+        ref.on('child_added',   function(s){ _aplicarHijo(col, s.key, s.val()); }, corte(col));
+        ref.on('child_changed', function(s){ _aplicarHijo(col, s.key, s.val()); }, corte(col));
+        ref.on('child_removed', function(s){ _quitarHijo(col, s.key); }, corte(col));
+        // SPEC-073: el `value` llega después de todos los child_added de la
+        // carga, así que aquí la colección ya está completa.
+        ref.once('value', function(s){ _recibirColeccion(col, s.val()); }, corte(col));
       });
 
       // Primera carga: si no hay catálogos, sembrar los valores por defecto.
+      // Una base vacía se siembra con los catálogos por defecto, pero ya con
+      // todo recibido (SPEC-073), en `_alTerminarDeRecibir`.
       db.ref('manto_db/tiposServicio').once('value', function(s){
-        if(!s.exists()){
-          setSyncState('syncing', 'Inicializando…');
-          initPersonal(); initCatalogos();
-          _snap = {};
-          flushDB();
-        }
-        // Migración de datos guardados con índice numérico
-        setTimeout(function(){
-          // Las comidas guardadas como catálogo llegan con llave numérica
-          // (0, 1, 2…); se reescriben indexadas por su id, igual que las OT.
-          ['ots','comidas'].forEach(function(col){
-            if(_migrar[col]){ _migrarColeccion(col, _migrar[col]); _migrar[col] = null; }
-          });
-          archivarComidasViejas();
-          revisarAvisosEspera();   // SPEC-062
-          enviarPendientesRRHH();  // SPEC-063
-          repararContadorFolio();  // SPEC-068
-        }, 2500);
-      }, function(err){
-        setSyncState('offline', 'Error: ' + err.message);
-        var stored = localStorage.getItem('mantoDB');
-        if(stored){ try{ DB = JSON.parse(stored); }catch(e){} }
-      });
+        if(!s.exists()) _sembrar = true;
+        // SPEC-073: las migraciones y las tareas automáticas (avisos de espera,
+        // roles a RRHH, contador de folio…) ya no corren a los 2.5 s: corren en
+        // `_alTerminarDeRecibir`, cuando todo llegó de la nube. Y si la base
+        // niega la lectura ya no se recarga la copia del aparato: se reconecta.
+      }, corte('tiposServicio'));
 
     } // fin startDatabaseListeners
 
     // SPEC-061: los listeners se levantan cuando hay credencial de persona,
     // y se quitan al cerrar sesión. Una sesión anónima que haya quedado de
     // versiones anteriores se cierra: ya no abre la base.
+    _iniciarEscuchas = startDatabaseListeners;
     firebase.auth().onAuthStateChanged(function(user){
       if(user && user.isAnonymous){
         firebase.auth().signOut().catch(function(){});
         return;
       }
       if(user){
-        if(!_escuchando){ _escuchando = true; startDatabaseListeners(); }
+        // SPEC-073: con una credencial que ya no abre la base, la base cortaría
+        // las escuchas. Se levantan cuando `asegurarCredencial` la renueve.
+        if(!_escuchando) user.getIdTokenResult().then(function(r){
+          var edad = Date.now() - Number((r && r.claims || {}).emitida) * 1000;
+          if(isFinite(edad) && edad < VIGENCIA_CREDENCIAL_MS - 10 * 60000) _asegurarEscuchas();
+        }).catch(function(){ _asegurarEscuchas(); });
       } else {
         detenerEscuchas();
         setSyncState('offline', 'Sin sesión');
@@ -3131,6 +3326,7 @@ function abrirSesion(user){
 
       // SPEC-024: la sesión de la interfaz sobrevive a F5.
       try { sessionStorage.setItem(SESSION_KEY, JSON.stringify(currentUser)); } catch(e){}
+      _sesionLista();   // SPEC-073
       var lb = document.getElementById('fb-logout-btn');
       if(lb) lb.style.display = 'flex';
 
@@ -3751,7 +3947,7 @@ async function renumerarFoliosRepetidos(){
 // alto que existe, se sube. Así también la app de Procesos, que lee el mismo
 // contador, deja de repetir folios.
 function repararContadorFolio(){
-  if(!(db && _fbConnected)) return;
+  if(!(db && _fbConnected) || !_recibido.ots || !_recibido.folioSig) return;   // SPEC-073
   var max = _maxFolioConocido();
   if(!max || (typeof DB.folioSig === 'number' && DB.folioSig > max)) return;
   db.ref('manto_db/folioSig').transaction(function(actual){
@@ -5144,6 +5340,8 @@ function revisarFinDeSemana(){
   // SPEC-061: el solicitante no puede modificar OT ajenas; si lo intentara,
   // las reglas rechazarían el guardado completo, incluido lo suyo.
   if(!currentUser || currentUser.role === 'solicitante') return;
+  // SPEC-073: sobre una copia vieja reabriría OT que ya se cerraron.
+  if(!_recibido.ots) return;
   var ahora = new Date();
   var cambiaron = false;
   (DB.ots||[]).forEach(function(ot){
@@ -5241,6 +5439,7 @@ function _destinatariosAvisoEspera(ot){
 
 function revisarAvisosEspera(){
   if(!(db && _fbConnected) || !currentUser || currentUser.role === 'solicitante') return;
+  if(!_recibido.ots) return;   // SPEC-073
   (DB.ots||[]).forEach(function(ot){
     if(!ot || ot.status !== 'espera' || !ot.espera || ot.espera.tipo === 'finSemana') return;
     var dias = _diasParaFecha(ot.espera.fechaEst);
@@ -7172,6 +7371,201 @@ function registrarRespaldoApp(){
   }).catch(function(e){ console.warn('Registro del respaldo:', e.message); });
 }
 
+/* ═══════ SPEC-074: RECUPERAR DESDE UN RESPALDO ═══════ */
+//
+// Deshace lo que deja una copia vieja subida encima de la buena (SPEC-073)
+// sin restaurar la base entera: solo regresa las OT cuya versión de ahora es
+// más vieja que la del respaldo, y los roles de turno que faltan.
+
+var _recPropuesta = null;
+
+function _recEsc(t){
+  return String(t == null ? '' : t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// Lista u objeto indexado (así llegan del respaldo), como arreglo con su id.
+function _recLista(v){
+  if(!v || typeof v !== 'object') return [];
+  var a = Array.isArray(v) ? v.slice() : Object.keys(v).map(function(k){
+    var x = v[k];
+    if(x && typeof x === 'object' && !x.id) x.id = k;
+    return x;
+  });
+  return a.filter(function(x){ return x && typeof x === 'object'; });
+}
+
+// Último movimiento de una OT: la fecha más reciente que trae, sin contar los
+// comentarios de «Sistema» ni los avisos de espera, que la app pone sola.
+var _RE_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+function _ultimoMovimiento(ot){
+  var max = 0;
+  (function rec(v, ruta){
+    if(v == null) return;
+    if(typeof v === 'string'){
+      if(_RE_ISO.test(v)){ var t = Date.parse(v); if(t > max) max = t; }
+      return;
+    }
+    if(typeof v !== 'object' || ruta === 'espera.avisos') return;
+    if(ruta === 'comentarios'){
+      (Array.isArray(v) ? v : Object.values(v)).forEach(function(c){
+        if(c && c.autor !== 'Sistema') rec(c, 'comentario');
+      });
+      return;
+    }
+    Object.keys(v).forEach(function(k){ rec(v[k], ruta ? ruta + '.' + k : k); });
+  })(ot, '');
+  return max;
+}
+
+function _finDeRol(r){
+  var dias = diasDelPeriodo(r.fechaInicio, r.periodo);
+  return dias.length ? dias[dias.length-1].iso : r.fechaInicio;
+}
+
+// Qué regresaría el respaldo. No escribe nada.
+function propuestaDeRecuperacion(md){
+  var ahora = {};
+  (DB.ots || []).forEach(function(o){ if(o && o.id) ahora[String(o.id)] = o; });
+  var ots = [];
+  _recLista(md.ots).forEach(function(b){
+    var id = String(b.id || ''), a = ahora[id];
+    if(!id || !a) return;                 // borrada o archivada: no se toca
+    if(a.status === 'cerrado') return;    // cerrada ahora: nada que regresar
+    var tb = _ultimoMovimiento(b), ta = _ultimoMovimiento(a);
+    if(!(ta < tb)) return;                // la de ahora es igual o más nueva
+    ots.push({id: id, folio: b.folio || a.folio || ('#' + id), equipo: b.equipo || a.equipo || '',
+              desc: b.desc || '', ahora: a.status, respaldo: b.status, ultimo: tb, dato: b});
+  });
+  ots.sort(function(x, y){
+    return (parseInt(String(x.folio).replace(/\D/g,''),10) || 0) - (parseInt(String(y.folio).replace(/\D/g,''),10) || 0);
+  });
+
+  var hay = {};
+  (DB.turnos || []).forEach(function(r){ if(r && r.id) hay[r.id] = true; });
+  var corte = new Date(); corte.setDate(corte.getDate() - 30);
+  var roles = [];
+  _recLista(md.turnos).forEach(function(r){
+    if(!r.id || hay[r.id] || !r.fechaInicio) return;
+    var fin = _finDeRol(r), p = fin.split('-');
+    if(new Date(+p[0], +p[1]-1, +p[2]) < corte) return;   // ya le tocaba la limpieza (SPEC-019)
+    roles.push({id: r.id, nombre: r.nombre || 'Sin nombre', ini: r.fechaInicio, fin: fin, dato: r});
+  });
+  roles.sort(function(x, y){ return String(y.ini).localeCompare(String(x.ini)); });
+  return {ots: ots, roles: roles};
+}
+
+function compararConRespaldo(archivo){
+  var caja = document.getElementById('adm-rec-res');
+  if(!archivo || !caja) return;
+  if(!currentUser || currentUser.role !== 'admin'){ appAlert('Solo el administrador recupera desde un respaldo.', 'Respaldo'); return; }
+  if(!_todoRecibido()){
+    caja.innerHTML = '<div class="alert alert-warn" style="margin:0"><div>Todavía se están cargando los datos de la nube. '
+      + 'Espera a que el punto diga «En línea» y vuelve a elegir el archivo.</div></div>';
+    return;
+  }
+  caja.innerHTML = '<div style="font-size:13px;color:var(--text2)">Comparando…</div>';
+  var lector = new FileReader();
+  lector.onload = function(){
+    var datos = null;
+    try { datos = JSON.parse(lector.result); } catch(e){}
+    var md = datos && datos.manto_db;
+    if(!md || !md.ots){
+      _recPropuesta = null;
+      caja.innerHTML = '<div class="alert alert-warn" style="margin:0"><div>Ese archivo no parece un respaldo de Mantenimiento: no trae <code>manto_db/ots</code>.</div></div>';
+      return;
+    }
+    _recPropuesta = propuestaDeRecuperacion(md);
+    _recPropuesta.archivo = archivo.name;
+    pintarRecuperacion();
+  };
+  lector.onerror = function(){ caja.innerHTML = '<div class="alert alert-warn" style="margin:0"><div>No se pudo leer el archivo.</div></div>'; };
+  lector.readAsText(archivo);
+}
+
+function pintarRecuperacion(){
+  var p = _recPropuesta, caja = document.getElementById('adm-rec-res');
+  if(!caja) return;
+  if(!p){ caja.innerHTML = ''; return; }
+  var cab = '<div style="font-size:12px;color:var(--text2)">Respaldo: <b>' + _recEsc(p.archivo || '') + '</b></div>';
+  if(!p.ots.length && !p.roles.length){
+    caja.innerHTML = cab + '<div class="alert alert-ok" style="margin:8px 0 0"><div>Nada que recuperar: ninguna orden está más vieja '
+      + 'que en este respaldo y no falta ningún rol de turno.</div></div>';
+    return;
+  }
+  var fila = 'display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px;line-height:1.4;cursor:pointer';
+  var html = cab;
+  if(p.ots.length){
+    html += '<div class="field-lbl" style="margin-top:10px">Órdenes que regresaron a una versión anterior (' + p.ots.length + ')</div>';
+    p.ots.forEach(function(x){
+      html += '<label style="' + fila + '"><input type="checkbox" data-rec-ot="' + _recEsc(x.id) + '" checked style="margin-top:3px;width:auto">'
+        + '<span><b>' + _recEsc(x.folio) + '</b>' + (x.equipo ? ' · ' + _recEsc(x.equipo) : '')
+        + '<br><span style="color:var(--text2)">Ahora: ' + statusLabel(x.ahora) + ' → en el respaldo: <b>' + statusLabel(x.respaldo) + '</b>'
+        + ' · último movimiento ' + fmtDate(_isoDe(new Date(x.ultimo))) + '</span></span></label>';
+    });
+  }
+  if(p.roles.length){
+    html += '<div class="field-lbl" style="margin-top:14px">Roles de turno que faltan (' + p.roles.length + ')</div>';
+    p.roles.forEach(function(r){
+      html += '<label style="' + fila + '"><input type="checkbox" data-rec-rol="' + _recEsc(r.id) + '" checked style="margin-top:3px;width:auto">'
+        + '<span><b>' + _recEsc(r.nombre) + '</b><br><span style="color:var(--text2)">' + fmtDate(r.ini) + ' — ' + fmtDate(r.fin) + '</span></span></label>';
+    });
+  }
+  html += '<button class="btn btn-green btn-block" style="margin-top:12px" id="adm-rec-ok" onclick="restaurarDesdeRespaldo()">Restaurar lo marcado</button>';
+  caja.innerHTML = html;
+}
+
+async function restaurarDesdeRespaldo(){
+  var p = _recPropuesta, caja = document.getElementById('adm-rec-res');
+  if(!p || !caja) return;
+  var marcado = function(attr){
+    return Array.prototype.slice.call(caja.querySelectorAll('input[' + attr + ']'))
+      .filter(function(i){ return i.checked; }).map(function(i){ return i.getAttribute(attr); });
+  };
+  var idsOT = marcado('data-rec-ot'), idsRol = marcado('data-rec-rol');
+  if(!idsOT.length && !idsRol.length){ appAlert('No marcaste nada.', 'Respaldo'); return; }
+  var ok = await appConfirm('Se regresan ' + idsOT.length + (idsOT.length === 1 ? ' orden' : ' órdenes') + ' y '
+    + idsRol.length + ' rol' + (idsRol.length === 1 ? '' : 'es') + ' de turno a como están en el respaldo. '
+    + 'Lo demás no se toca.\n\n¿Continuar?', 'Recuperar desde un respaldo');
+  if(!ok) return;
+  if(!(db && _fbConnected) || !_todoRecibido()){ appAlert('No hay conexión con la base. No se cambió nada.', 'Respaldo'); return; }
+
+  // Se revisa otra vez contra lo de ahora, por si algo cambió mientras se decidía.
+  var upd = {}, saltadas = [];
+  p.ots.forEach(function(x){
+    if(idsOT.indexOf(x.id) < 0) return;
+    var a = (DB.ots || []).find(function(o){ return o && String(o.id) === x.id; });
+    if(!a || a.status === 'cerrado' || !(_ultimoMovimiento(a) < x.ultimo)){ saltadas.push(x.folio); return; }
+    upd['ots/' + x.id] = x.dato;
+  });
+  p.roles.forEach(function(r){
+    if(idsRol.indexOf(r.id) < 0) return;
+    if((DB.turnos || []).some(function(t){ return t && t.id === r.id; })) return;
+    upd['turnos/' + r.id] = r.dato;
+  });
+  if(!Object.keys(upd).length){ appAlert('Ya no hay nada que regresar: cambió mientras decidías.', 'Respaldo'); return; }
+
+  var btn = document.getElementById('adm-rec-ok');
+  if(btn){ btn.disabled = true; btn.textContent = 'Restaurando…'; }
+  try {
+    await db.ref('manto_db').update(upd);
+  } catch(e){
+    if(btn){ btn.disabled = false; btn.textContent = 'Restaurar lo marcado'; }
+    appAlert('No se pudo restaurar: ' + (e && e.message ? e.message : e) + '. No se cambió nada.', 'Respaldo');
+    return;
+  }
+  var nOT = 0, nRol = 0;
+  Object.keys(upd).forEach(function(ruta){
+    var col = ruta.split('/')[0], id = ruta.slice(col.length + 1);
+    _aplicarHijo(col, id, JSON.parse(JSON.stringify(upd[ruta])));
+    if(col === 'ots') nOT++; else nRol++;
+  });
+  saveDB();   // el índice de OT abiertas (SPEC-059) se pone al día
+  _recPropuesta = null;
+  caja.innerHTML = '<div class="alert alert-ok" style="margin:0"><div>✓ Se restauraron ' + nOT + (nOT === 1 ? ' orden' : ' órdenes')
+    + ' y ' + nRol + ' rol' + (nRol === 1 ? '' : 'es') + ' de turno.'
+    + (saltadas.length ? ' No se tocaron, porque cambiaron mientras tanto: ' + _recEsc(saltadas.join(', ')) + '.' : '') + '</div></div>';
+}
+
 /* ══════════════════ SPEC-016: MÓDULO DE TURNOS ══════════════════ */
 
 // Catálogo de turnos disponibles
@@ -7246,6 +7640,8 @@ function periodoLabel(p){
 // SPEC-019: el histórico de roles de turnos se conserva solo un mes.
 // Los roles cuyo periodo terminó hace más de 30 días se eliminan al abrir el módulo.
 function purgarTurnosAntiguos(){
+  // SPEC-073: solo con los roles de la nube a la mano y ya rol por rol.
+  if(!_recibido.turnos || _migrar.turnos) return false;
   if(!Array.isArray(DB.turnos) || !DB.turnos.length) return false;
   var corte = new Date(); corte.setDate(corte.getDate() - 30);
   var antes = DB.turnos.length;
@@ -7921,6 +8317,8 @@ var _ultimoReintentoRRHH = 0;
 
 function enviarPendientesRRHH(){
   if(_enviandoRRHH || !puedeProgramarTurnos()) return;
+  // SPEC-073: con roles viejos mandaría a RRHH versiones ya superadas.
+  if(!_recibido.turnos) return;
   // Un reintento por minuto como mucho, aunque se entre y salga de Turnos.
   if(Date.now() - _ultimoReintentoRRHH < 60000) return;
   var pend = (DB.turnos||[]).filter(pendienteRRHH);
@@ -9130,6 +9528,7 @@ var DEFAULT_ZONAS = [
 // así que la segunda pasada no encuentra nada y no vuelve a escribir; por eso
 // no se hace ciclo con el listener que la dispara.
 function completarCamposCatalogo(){
+  if(!_recibido.maquinas) return;   // SPEC-073
   if(!DB.maquinas || !DB.maquinas.length) return;
   var base = {};
   DEFAULT_MAQUINAS.forEach(function(m){ base[m.id] = m; });

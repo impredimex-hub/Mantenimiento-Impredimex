@@ -3,8 +3,8 @@
 Lo que necesita saber quien reciba esta aplicación para operarla, corregirla y
 extenderla sin depender de quien la construyó.
 
-**Versión de la aplicación:** 2.20.1
-**Última actualización de este documento:** 9 de octubre de 2026
+**Versión de la aplicación:** 2.21.0
+**Última actualización de este documento:** 14 de diciembre de 2026
 **Desarrollo original:** Victor Moreno
 
 ---
@@ -90,6 +90,25 @@ git push
 
 Después de publicar, recargar sin caché (Ctrl+Shift+R). En un teléfono con la
 app instalada puede hacer falta cerrarla y abrirla dos veces.
+
+### Pruebas automáticas (desde la 2.21.0)
+
+`pruebas/` tiene un arnés que abre la app en Chromium con Firebase simulado y
+las reglas reales de `database.rules.json`. No toca la base de producción.
+
+```
+npm i -g playwright && npx playwright install chromium
+NODE_PATH=$(npm root -g) node pruebas/sincronizacion.test.js   # SPEC-073 y 074, 52 casos
+NODE_PATH=$(npm root -g) node pruebas/flujo.test.js            # los cuatro papeles, 22 casos
+```
+
+Con `ANTERIOR=<index.html de la 2.20.1>` y `REGLAS_ANTERIORES=<sus reglas>`
+(se sacan con `git show 1c22bf5:index.html` y `git show 1c22bf5:database.rules.json`),
+`sincronizacion.test.js` también reproduce la falla del 14 de diciembre en la
+versión anterior. Sirve para comprobar que la prueba sí la detecta.
+
+**Todo cambio que toque `saveDB`, `flushDB`, las escuchas o la credencial
+se prueba aquí antes de publicar.**
 
 ### Probar sin afectar producción
 
@@ -299,6 +318,19 @@ estado actual.
 El padrón de personal no está en este respaldo: vive en `impredimex-suite`. Se
 exporta a Excel desde el Directorio de RRHH.
 
+**Recuperar solo lo que se dañó (SPEC-074).** Si un aparato subió datos viejos
+(órdenes cerradas que reaparecen abiertas, roles de turno que desaparecen),
+no se restaura la base entera:
+
+1. Descargar de Drive el JSON del respaldo más reciente anterior al daño.
+2. Abrir Administración → Respaldo de datos → «Recuperar desde un respaldo» y
+   elegir ese archivo.
+3. Revisar lo que propone. Solo aparecen las OT cuya versión de ahora es más
+   vieja que la del respaldo y los roles que faltan.
+4. Restaurar lo marcado.
+
+Lo que tenga movimientos más nuevos que el respaldo no se toca.
+
 #### Instalar el respaldo diario
 
 Se hace una sola vez, con la cuenta de Google que guardará los respaldos.
@@ -346,6 +378,19 @@ anterior, para que no corran dos.
 ---
 
 ## Problemas comunes
+
+**Órdenes cerradas que reaparecen abiertas, o roles de turno que desaparecen**
+1. Es lo que pasaba antes de la 2.21.0 cuando un aparato tenía datos viejos
+   (SPEC-073). Confirmar que las reglas publicadas son las de la 2.21.0 y que
+   todos los aparatos recargaron la app.
+2. Recuperar con «Recuperar desde un respaldo» (sección Respaldo).
+
+**El punto dice «Cargando…» o «Reconectando…» mucho rato**
+1. «Cargando…»: todavía no llega todo de la base. Mientras tanto no se guarda
+   nada en la nube (SPEC-073); lo capturado se queda en el aparato.
+2. «Reconectando…»: la base cortó la lectura y no se pudo renovar la
+   credencial. Revisar el worker `mantoapp-push` en Cloudflare
+   (`/credencial`).
 
 **No llegan las notificaciones**
 1. Confirmar que el permiso de notificaciones está concedido en el dispositivo
