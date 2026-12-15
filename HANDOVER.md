@@ -3,7 +3,7 @@
 Lo que necesita saber quien reciba esta aplicación para operarla, corregirla y
 extenderla sin depender de quien la construyó.
 
-**Versión de la aplicación:** 2.21.0
+**Versión de la aplicación:** 2.22.0
 **Última actualización de este documento:** 14 de diciembre de 2026
 **Desarrollo original:** Victor Moreno
 
@@ -88,7 +88,15 @@ git commit -am "Descripción del cambio"
 git push
 ```
 
-Después de publicar, recargar sin caché (Ctrl+Shift+R). En un teléfono con la
+**Al publicar una versión, cambiar juntos `APP_VERSION` en `index.html` y
+`version.json`** (SPEC-076). Cada aparato revisa `version.json` cada 15 minutos
+y al volver a la app. Si es distinta, muestra «Hay una versión nueva» y se
+recarga solo: al regresar a la app o tras 3 minutos sin uso, y solo si no hay
+nada pendiente de subir ni alguien capturando. Si `version.json` no cambia, los
+aparatos no se enteran; si cambia y `APP_VERSION` no, se recargan una vez cada
+30 minutos sin fin.
+
+Para revisar a mano: recargar sin caché (Ctrl+Shift+R). En un teléfono con la
 app instalada puede hacer falta cerrarla y abrirla dos veces.
 
 ### Pruebas automáticas (desde la 2.21.0)
@@ -100,7 +108,13 @@ las reglas reales de `database.rules.json`. No toca la base de producción.
 npm i -g playwright && npx playwright install chromium
 NODE_PATH=$(npm root -g) node pruebas/sincronizacion.test.js   # SPEC-073 y 074, 52 casos
 NODE_PATH=$(npm root -g) node pruebas/flujo.test.js            # los cuatro papeles, 22 casos
+NODE_PATH=$(npm root -g) node pruebas/revision.test.js         # SPEC-075 y 076, 32 casos
 ```
+
+Con `HTML=<index.html de otra versión>` se prueba esa versión con las reglas
+actuales. Antes de publicar reglas nuevas, correr `flujo.test.js` con la
+versión que tienen los aparatos (`git show <commit>:index.html`): las reglas
+nuevas no deben dejar sin guardar a un aparato que todavía no se actualiza.
 
 Con `ANTERIOR=<index.html de la 2.20.1>` y `REGLAS_ANTERIORES=<sus reglas>`
 (se sacan con `git show 1c22bf5:index.html` y `git show 1c22bf5:database.rules.json`),
@@ -381,9 +395,18 @@ anterior, para que no corran dos.
 
 **Órdenes cerradas que reaparecen abiertas, o roles de turno que desaparecen**
 1. Es lo que pasaba antes de la 2.21.0 cuando un aparato tenía datos viejos
-   (SPEC-073). Confirmar que las reglas publicadas son las de la 2.21.0 y que
-   todos los aparatos recargaron la app.
+   (SPEC-073). Desde la 2.22.0 la base rechaza esos guardados aunque el
+   aparato tenga una versión vieja (SPEC-075). Confirmar que las reglas
+   publicadas son las de `database.rules.json` (buscar `revBase` en ellas).
 2. Recuperar con «Recuperar desde un respaldo» (sección Respaldo).
+
+**«No se guardó tu cambio en la OT #…: alguien más lo cambió al mismo tiempo»**
+1. Es la protección de SPEC-075: dos personas guardaron la misma OT casi al
+   mismo tiempo, o el aparato tenía una copia vieja. Se queda lo que llegó
+   primero y el aparato ya muestra esa versión.
+2. Volver a capturar lo que faltó. Si pasa seguido con la misma persona, que
+   recargue la app; si persiste, revisar que su aparato tenga la versión
+   vigente.
 
 **El punto dice «Cargando…» o «Reconectando…» mucho rato**
 1. «Cargando…»: todavía no llega todo de la base. Mientras tanto no se guarda

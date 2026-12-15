@@ -6,6 +6,43 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ---
 
+## [2.22.0] — 2026-12-15
+
+### Corregido
+
+- **La base rechaza lo que se guarde sobre una copia vieja, sin importar la
+  versión del aparato** (SPEC-075). La 2.21.0 evitaba que la app subiera datos
+  viejos, pero solo en los aparatos que ya se habían recargado. Ahora la
+  revisión la hacen las reglas de la base:
+  - Cada OT, rol de turno y registro de comedor lleva una revisión (`rev`). Al
+    guardarlo, el aparato dice sobre qué revisión trabajó (`revBase`).
+  - Si alguien más lo cambió en medio, la base lo rechaza. El aparato carga la
+    versión de la nube y avisa: «No se guardó tu cambio en la OT #…».
+  - Un aparato con la 2.21.0 o anterior sigue guardando si su copia está al
+    día. Si su copia es vieja, la base lo rechaza.
+  - Lo demás de ese guardado sí entra. Cada registro se guarda por separado.
+  - El contador de folios ya no puede bajar.
+
+### Agregado
+
+- **La app se actualiza sola** (SPEC-076). Cada 15 minutos y al volver a la
+  app revisa `version.json`. Si hay una versión nueva, muestra «Hay una versión
+  nueva» con el botón «Actualizar» y se recarga sola al regresar a la app o
+  tras 3 minutos sin uso. No se recarga si hay algo pendiente de subir o
+  alguien capturando, ni más de una vez cada 30 minutos.
+- La herramienta de recuperación desde respaldo guarda con revisión.
+- `pruebas/revision.test.js` (32 casos). Las pruebas de la 2.21.0 se corrieron
+  con las reglas nuevas: 22 de 22.
+
+### Para publicar
+
+1. Publicar las reglas de `database.rules.json` en Firebase
+   (`impredimex-mantoapp` → Realtime Database → Reglas).
+2. Los aparatos que tienen la 2.21.0 se recargan una vez a mano. De esta
+   versión en adelante se actualizan solos.
+
+---
+
 ## [2.21.0] — 2026-12-14
 
 ### Corregido

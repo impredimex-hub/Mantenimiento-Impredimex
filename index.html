@@ -691,6 +691,15 @@ input[type=range].green{accent-color:var(--green)}
   </div>
 </div>
 
+<!-- SPEC-076: hay una versión nueva publicada -->
+<div id="aviso-version" role="status" style="display:none;position:fixed;left:50%;transform:translateX(-50%);bottom:76px;z-index:9000;
+     background:var(--blue);color:#fff;border-radius:12px;padding:10px 12px 10px 16px;gap:12px;align-items:center;
+     box-shadow:0 6px 24px rgba(0,0,0,.25);font-size:13px;max-width:calc(100% - 24px)">
+  <span>Hay una versión nueva de la app.</span>
+  <button type="button" onclick="actualizarApp(true)"
+          style="background:#fff;color:var(--blue);border:none;border-radius:8px;padding:6px 12px;font-weight:700;font-size:13px;cursor:pointer">Actualizar</button>
+</div>
+
 <!-- ==================== ENCABEZADO DE LA SUITE ====================
      Uno solo para todos los papeles. Se muestra al entrar y se oculta en la
      pantalla de entrada; lo controla showPage(). -->
@@ -2351,15 +2360,91 @@ function flushDB(){
   if(_recibido.ots && _recibido.indice) _indexarAbiertas(upd, marcar);
 
   if(!Object.keys(upd).length) return;
-  db.ref('manto_db').update(upd).catch(function(e){
-    console.warn('Firebase save error:', e);
-    // Se deshacen los testigos para que la siguiente pasada vuelva a intentarlo.
+
+  // Se deshacen los testigos para que la siguiente pasada vuelva a intentarlo.
+  var deshacer = function(entra){
     tocados.forEach(function(t){
+      if(!entra(t.clave)) return;
       var hayAhora = Object.prototype.hasOwnProperty.call(t.mapa, t.clave);
       // Si otra pasada volvió a tocar esta ruta mientras tanto, lo suyo manda.
       if(t.despues === undefined ? hayAhora : t.mapa[t.clave] !== t.despues) return;
       if(t.habia) t.mapa[t.clave] = t.antes;
       else delete t.mapa[t.clave];
+    });
+  };
+
+  // SPEC-075: cada OT, rol de turno o registro de comedor va por separado y
+  // con su revisión: la base solo lo acepta si `revBase` es la que tiene. Así
+  // un rechazo no arrastra lo demás. Se manda una copia: el registro del
+  // aparato toma la revisión nueva cuando la base lo confirma.
+  var otros = {}, elementos = [];
+  Object.keys(upd).forEach(function(k){
+    var m = /^(ots|turnos|comidas)\/([^\/]+)$/.exec(k);
+    if(m && upd[k]){
+      elementos.push({ruta: k, col: m[1], id: m[2],
+        dato: Object.assign({}, upd[k], {revBase: upd[k].rev || null, rev: _nuevaRev()})});
+    } else otros[k] = upd[k];
+  });
+  if(Object.keys(otros).length){
+    db.ref('manto_db').update(otros).catch(function(e){
+      console.warn('Firebase save error:', e);
+      deshacer(function(c){ return Object.prototype.hasOwnProperty.call(otros, c); });
+    });
+  }
+  elementos.forEach(function(x){
+    var o = {}; o[x.ruta] = x.dato;
+    db.ref('manto_db').update(o).catch(function(e){
+      console.warn('No se guardó ' + x.ruta + ':', e && (e.code || e.message));
+      _noSeGuardo(x, function(){ deshacer(function(c){ return c === x.ruta; }); });
+    });
+  });
+}
+
+/* ═══════ SPEC-075: LA BASE RECHAZA LO ESCRITO SOBRE UNA COPIA VIEJA ═══════ */
+
+function _nuevaRev(){
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
+// La base rechazó un registro. Si ya existe, alguien lo cambió en medio (o la
+// copia era vieja): se trae la versión actual y se avisa. Si es nuevo, se
+// queda en el aparato y se vuelve a intentar.
+var _noGuardados = [], _noGuardadosTimer = null, _nuevosAvisados = {};
+function _noSeGuardo(x, reintentar){
+  db.ref('manto_db/' + x.ruta).once('value').then(function(s){
+    if(!s.exists()){
+      reintentar();
+      if(!_nuevosAvisados[x.ruta]){
+        _nuevosAvisados[x.ruta] = true;
+        appAlert('No se pudo guardar ' + _nombreDeRegistro(x) + ' en la nube. Se queda en este equipo y se vuelve a intentar.', 'No se guardó');
+      }
+      return;
+    }
+    _aplicarHijo(x.col, x.id, s.val());
+    _noGuardados.push(_nombreDeRegistro(x));
+    clearTimeout(_noGuardadosTimer);
+    _noGuardadosTimer = setTimeout(function(){
+      var lista = _noGuardados.splice(0).filter(function(v, i, a){ return a.indexOf(v) === i; });
+      appAlert('No se guardó tu cambio en ' + lista.join(', ') + ': alguien más lo cambió al mismo tiempo. '
+        + 'Ya tienes la versión más reciente; revísala y vuelve a capturar lo tuyo si hace falta.', 'No se guardó');
+    }, 300);
+  }).catch(function(){ reintentar(); });
+}
+
+function _nombreDeRegistro(x){
+  if(x.col === 'ots') return 'la OT ' + (x.dato.folio || '#' + x.id);
+  if(x.col === 'turnos') return 'el rol de turnos «' + (x.dato.nombre || 'sin nombre') + '»';
+  return 'el registro de comedor';
+}
+
+// ¿Algo de este aparato no ha llegado a la nube? (SPEC-076: no se recarga así)
+function _haySinSubir(){
+  if(!_todoRecibido()) return true;
+  if(_snap['folioSig'] !== undefined && _snap['folioSig'] !== _js(DB.folioSig)) return true;
+  if(CATALOGOS_FB.some(function(k){ return _snap[k] !== _js(DB[k] || []); })) return true;
+  return COLECCIONES_FB.some(function(col){
+    return (DB[col] || []).some(function(it){
+      return it && it.id && _puedeEscribir(col, it) && _snap[col + '/' + it.id] !== _js(it);
     });
   });
 }
@@ -2601,6 +2686,7 @@ function _alTerminarDeRecibir(){
 // ya habían llegado, se corre lo que esperaba a tener las dos cosas.
 function _sesionLista(){
   if(_todoRecibido()) _alTerminarDeRecibir();
+  revisarVersion();   // SPEC-076
 }
 
 var _reconexion = {activa: false, intentos: 0, timer: null};
@@ -2772,6 +2858,67 @@ function asegurarCredencial(rolEsperado, forzar){
   return _credencialEnCurso;
 }
 
+/* ═══════ SPEC-076: LA APP SE ACTUALIZA SOLA ═══════ */
+// Al publicar, APP_VERSION y version.json se cambian juntas.
+var APP_VERSION = '2.22.0';
+var _versionNueva = null, _ultimaActividad = Date.now();
+['pointerdown', 'keydown', 'touchstart', 'wheel'].forEach(function(ev){
+  document.addEventListener(ev, function(){ _ultimaActividad = Date.now(); }, {passive: true, capture: true});
+});
+
+function revisarVersion(){
+  if(!navigator.onLine || !window.fetch) return Promise.resolve();
+  return fetch('version.json?t=' + Date.now(), {cache: 'no-store'})
+    .then(function(r){ return r.ok ? r.json() : null; })
+    .then(function(j){
+      var v = j && j.version ? String(j.version) : null;
+      _versionNueva = v && v !== APP_VERSION ? v : null;
+      _pintarAvisoVersion();
+    }).catch(function(){});
+}
+
+function _pintarAvisoVersion(){
+  var el = document.getElementById('aviso-version');
+  if(!el) return;
+  el.style.display = _versionNueva ? 'flex' : 'none';
+}
+
+// ¿Alguien está capturando? (un diálogo abierto o un campo con el cursor)
+function _capturando(){
+  if(document.querySelector('.modal-overlay.open')) return true;
+  var a = document.activeElement;
+  if(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return true;
+  var d = document.getElementById('nueva-desc');
+  return !!(d && d.offsetParent && d.value.trim());
+}
+
+// Recarga para tomar la versión nueva, si no hay nada pendiente. `forzar`:
+// la persona tocó «Actualizar».
+function actualizarApp(forzar){
+  if(!_versionNueva) return false;
+  if(_haySinSubir()){
+    if(forzar) appAlert('Hay cambios que todavía no llegan a la nube. La app se actualiza sola en cuanto se suban.', 'Actualizar');
+    return false;
+  }
+  if(!forzar){
+    if(_capturando()) return false;
+    var g = {};
+    try { g = JSON.parse(localStorage.getItem('mantoRecarga') || '{}') || {}; } catch(e){}
+    // No en ciclo: si ya se recargó por esta versión y siguió la anterior, se espera.
+    if(g.v === _versionNueva && Date.now() - g.t < 30 * 60000) return false;
+  }
+  try { localStorage.setItem('mantoRecarga', JSON.stringify({v: _versionNueva, t: Date.now()})); } catch(e){}
+  _guardarLocal();
+  _recargarApp();
+  return true;
+}
+function _recargarApp(){ location.reload(); }
+
+setInterval(revisarVersion, 15 * 60 * 1000);
+setInterval(function(){
+  if(_versionNueva && Date.now() - _ultimaActividad > 3 * 60000) actualizarApp(false);
+}, 60 * 1000);
+
 // SPEC-073: con la app abierta y a la vista se revisa cada 30 minutos, para
 // que la credencial no llegue a vencer y la base no corte las escuchas.
 setInterval(function(){
@@ -2781,6 +2928,14 @@ setInterval(function(){
     if(e && e.esDeAcceso){ appAlert(e.message); logout(); }
   });
 }, 30 * 60 * 1000);
+
+// SPEC-076: al volver a la app se revisa si hay versión nueva; si ya se sabía
+// de una, se actualiza en ese momento.
+document.addEventListener('visibilitychange', function(){
+  if(document.visibilityState !== 'visible') return;
+  if(_versionNueva) actualizarApp(false);
+  else revisarVersion();
+});
 
 // Al volver a la app después de horas en segundo plano, se revisa la credencial.
 document.addEventListener('visibilitychange', function(){
@@ -7535,12 +7690,13 @@ async function restaurarDesdeRespaldo(){
     if(idsOT.indexOf(x.id) < 0) return;
     var a = (DB.ots || []).find(function(o){ return o && String(o.id) === x.id; });
     if(!a || a.status === 'cerrado' || !(_ultimoMovimiento(a) < x.ultimo)){ saltadas.push(x.folio); return; }
-    upd['ots/' + x.id] = x.dato;
+    // SPEC-075: la base pide la revisión de lo que hay ahora.
+    upd['ots/' + x.id] = Object.assign({}, x.dato, {revBase: a.rev || null, rev: _nuevaRev()});
   });
   p.roles.forEach(function(r){
     if(idsRol.indexOf(r.id) < 0) return;
     if((DB.turnos || []).some(function(t){ return t && t.id === r.id; })) return;
-    upd['turnos/' + r.id] = r.dato;
+    upd['turnos/' + r.id] = Object.assign({}, r.dato, {revBase: null, rev: _nuevaRev()});
   });
   if(!Object.keys(upd).length){ appAlert('Ya no hay nada que regresar: cambió mientras decidías.', 'Respaldo'); return; }
 

@@ -3245,3 +3245,79 @@ capturó bien después del respaldo.
   (SPEC-063).
 - Lee respaldos con OT y roles guardados como lista o como objeto
   indexado.
+
+---
+
+## SPEC-075 — La base rechaza lo escrito sobre una copia vieja
+
+**Estado:** implementado (v2.22.0)
+
+### Por qué
+
+La SPEC-073 evita que un aparato **con la versión nueva** suba datos viejos.
+Pero un aparato que nadie recargó sigue con la versión que tenía. Ir equipo
+por equipo a revisar no es práctico, así que la protección tiene que vivir en
+la base, que es la misma para todos.
+
+### Reglas
+
+- **Cada OT, rol de turno y registro de comedor trae su revisión** (`rev`), un
+  código que cambia en cada guardado.
+  - Al guardar, la app manda la revisión nueva y la que tenía cuando la recibió
+    (`revBase`).
+  - La base acepta el guardado si `revBase` es la revisión que tiene ahora.
+    Si alguien guardó en medio, la copia era vieja y la base la rechaza.
+- **Las versiones anteriores no mandan revisión.** La base les acepta un
+  guardado solo si su copia trae la misma revisión que la base: es decir, si
+  la tienen al día y solo cambian lo demás. Una copia de días antes trae otra
+  revisión, o ninguna, y la base la rechaza, venga de la versión que venga.
+- **Registros que todavía no tienen revisión** (todos, al publicar esta
+  versión): se aceptan como hasta ahora, y el primer guardado con esta
+  versión les pone la suya.
+- **El contador de folios nunca baja** (`folioSig` solo sube o se queda). Era
+  otro efecto de la falla de la SPEC-073.
+- **Siguen igual** las reglas de la SPEC-073 (una OT cerrada se queda cerrada;
+  los roles, uno por uno) y lo que escribe Ingeniería de Procesos (OT nuevas y
+  el contador).
+
+### Cuando la base rechaza un guardado
+
+- Cada OT, rol o registro de comedor se manda por separado. Así un rechazo no
+  arrastra lo demás.
+- Si se rechaza un registro que ya existe, la app trae de la base la versión
+  actual, la pone en pantalla y avisa: «No se guardó tu cambio en la OT #…:
+  alguien más la cambió al mismo tiempo. Ya tienes la versión más reciente;
+  revísala y vuelve a capturar lo tuyo si hace falta.»
+- Si se rechaza uno nuevo, se queda en el aparato y se vuelve a intentar. El
+  aviso sale una vez.
+
+---
+
+## SPEC-076 — La app se actualiza sola
+
+**Estado:** implementado (v2.22.0)
+
+### Por qué
+
+Para que una versión nueva llegue a todos los aparatos sin pedirle a nadie
+que recargue.
+
+### Reglas
+
+- `version.json`, junto a `index.html`, dice la versión publicada
+  (`{"version": "2.22.0"}`). La app trae su propia versión en `APP_VERSION`.
+  **Al publicar, las dos se cambian juntas.**
+- La app revisa `version.json` al abrir, cada 15 minutos y al volver a ella.
+  Se pide sin caché.
+- Si la versión publicada es otra, aparece arriba un aviso: «Hay una versión
+  nueva de la app. [Actualizar]».
+- **La app se recarga sola** en cualquiera de estos casos, siempre que no haya
+  nada pendiente de subir:
+  - al volver a ella después de tenerla en segundo plano;
+  - tras 3 minutos sin que nadie la toque.
+
+  Antes de recargar se guarda la copia del aparato.
+- **No se recarga en ciclo.** Si al recargar sigue la versión anterior (caché
+  del navegador o de GitHub), no vuelve a intentarlo con esa misma versión
+  sino hasta 30 minutos después.
+- Sin red o sin `version.json`, no pasa nada.

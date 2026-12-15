@@ -6,18 +6,19 @@
       "ots": {
         "$id": {
           ".write": "((auth != null && auth.token.app === 'manto' && auth.token.emitida > now / 1000 - 604800) && ((auth.token.rol === 'admin' || auth.token.rol === 'supervisor') || (!data.exists() && newData.child('nomina').val() === auth.token.nomina) || (data.exists() && newData.exists() && (auth.token.rol === 'tecnico' || ((!data.child('nomina').exists() || data.child('nomina').val() === auth.token.nomina) && newData.child('nomina').val() === data.child('nomina').val()))))) || ((auth != null && auth.token.app === 'procesos' && auth.token.emitida > now / 1000 - 604800) && !data.exists() && newData.child('id').val() === $id && newData.child('origen').val() === 'AUDITORIA' && newData.child('status').val() === 'abierto' && ((newData.child('levantadaPor').val() === auth.token.nomina && newData.child('nomina').isString() && newData.child('nomina').val().matches(/^[0-9]{1,8}$/)) || (!newData.child('levantadaPor').exists() && newData.child('nomina').val() === auth.token.nomina)))",
-          ".validate": "!data.exists() || data.child('status').val() !== 'cerrado' || newData.child('status').val() === 'cerrado'"
+          ".validate": "(!data.exists() || data.child('status').val() !== 'cerrado' || newData.child('status').val() === 'cerrado') && (!data.exists() || !data.child('rev').exists() || newData.child('rev').val() === data.child('rev').val() || newData.child('revBase').val() === data.child('rev').val())"
         }
       },
       "comidas": {
         "$id": {
-          ".write": "((auth != null && auth.token.app === 'manto' && auth.token.emitida > now / 1000 - 604800) && auth.token.rol !== 'solicitante')"
+          ".write": "((auth != null && auth.token.app === 'manto' && auth.token.emitida > now / 1000 - 604800) && auth.token.rol !== 'solicitante')",
+          ".validate": "(!data.exists() || !data.child('rev').exists() || newData.child('rev').val() === data.child('rev').val() || newData.child('revBase').val() === data.child('rev').val())"
         }
       },
       "folioSig": {
         ".read": "(auth != null && auth.token.app === 'procesos' && auth.token.emitida > now / 1000 - 604800)",
         ".write": "(auth != null && auth.token.app === 'manto' && auth.token.emitida > now / 1000 - 604800) || (auth != null && auth.token.app === 'procesos' && auth.token.emitida > now / 1000 - 604800)",
-        ".validate": "newData.isNumber() && newData.val() >= 1"
+        ".validate": "newData.isNumber() && newData.val() >= 1 && (!data.exists() || newData.val() >= data.val())"
       },
       "abiertasPorMaquina": {
         ".read": "(auth != null && auth.token.app === 'procesos' && auth.token.emitida > now / 1000 - 604800)",
@@ -61,7 +62,8 @@
       },
       "turnos": {
         "$id": {
-          ".write": "((auth != null && auth.token.app === 'manto' && auth.token.emitida > now / 1000 - 604800) && (auth.token.rol === 'admin' || auth.token.rol === 'supervisor'))"
+          ".write": "((auth != null && auth.token.app === 'manto' && auth.token.emitida > now / 1000 - 604800) && (auth.token.rol === 'admin' || auth.token.rol === 'supervisor'))",
+          ".validate": "(!data.exists() || !data.child('rev').exists() || newData.child('rev').val() === data.child('rev').val() || newData.child('revBase').val() === data.child('rev').val())"
         }
       },
       "preventivos": {
